@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.19.2 — 2026-12-21
+
+- The Work tab no longer fails on a vault where more than 20 items are yours. The panel asked Thegram for 100 rows; Thegram answers at most 20 and refused the rest as incomplete, so the tab showed an error. It now asks for 20 and says "Showing the first 20 of N that are yours" when there are more.
+
 ## 5.19.1 — 2026-12-21
 
 - Folders and sections are read in full. A folder of more than 50 documents showed only its first page; the worker now follows Thegram's pages up to 500 entries and the panel says when more were left out. A long section is read in pages up to 20,000 characters and says when it was cut.

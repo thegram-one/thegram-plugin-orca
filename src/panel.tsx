@@ -52,7 +52,7 @@ type Doc = {
   loading?: boolean
 }
 type Hit = { ref: string; title: string; type: string; vault: string; snippet: string }
-type Work = { mine: number; blocked: number; total: number; items: { ref: string; title: string; status: string }[] }
+type Work = { mine: number; blocked: number; total: number; more: boolean; items: { ref: string; title: string; status: string }[] }
 
 const KEYS_URL = 'https://vault.thegram.one/settings/ai-connect'
 
@@ -385,6 +385,11 @@ function WorkTab() {
         emptyText={vaults.length === 0 ? 'No vault to show work for.' : 'Nothing is assigned to you in this vault.'}
         onRowAction={({ key }) => openDocument(docRefOf(key))}
       />
+      {w?.more ? (
+        <Text muted size="xs">
+          Showing the first {w.items.length} of {w.mine} that are yours. Open Thegram for the rest.
+        </Text>
+      ) : null}
     </Stack>
   )
 }

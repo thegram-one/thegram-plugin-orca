@@ -65,6 +65,7 @@ test('work shows the counts, and a row opens its document', async () => {
       mine: 2,
       blocked: 1,
       total: 3,
+      more: false,
       items: [{ ref: `@mounts/${scope}/a.gram#t1`, title: 'Ship it', status: 'open' }].map((i) => ({ ...i, kind: 'mine' }))
     }),
     'doc.outline': ({ ref }) => {
@@ -79,6 +80,23 @@ test('work shows the counts, and a row opens its document', async () => {
   assert.ok(view.find({ text: '3 in all' }))
   await view.activateRow({ type: 'Table' }, '@mounts/Dev/a.gram#t1')
   assert.deepEqual(sections, ['@mounts/Dev/a.gram'], 'a record ref opens its document')
+  assert.equal(view.find({ text: /Showing the first/ }), null, 'nothing is left out, so no note')
+  await view.unmount()
+})
+
+test('work says when Thegram holds more of your work than the rows it gave', async () => {
+  const host = connectedHost({
+    'work.list': ({ scope }) => ({
+      mine: 41,
+      blocked: 0,
+      total: 41,
+      more: true,
+      items: Array.from({ length: 20 }, (_, n) => ({ ref: `@mounts/${scope}/a.gram#t${n}`, title: `Task ${n}`, status: 'open', kind: 'mine' }))
+    })
+  })
+  const view = await mount(panel, { host })
+  await view.select({ role: 'tablist' }, 'work')
+  assert.ok(view.find({ text: /Showing the first 20 of 41 that are yours/ }))
   await view.unmount()
 })
 
