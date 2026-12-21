@@ -9,6 +9,8 @@ const MAX_ENTRIES = 500
 const MAX_PAGES = 12
 /** The most Markdown one section gives the panel (Orca draws at most 64 KiB of it). */
 const MAX_SECTION = 20_000
+/** The most work rows Thegram gives in one answer. */
+const WORK_ROWS = 20
 
 export default function activate(orca: OrcaWorkerApi): void {
   const call = async (tool: string, args: Json): Promise<Json> => {
@@ -84,7 +86,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('work.list', async ({ scope }) => {
-    const answer = await call('vault_query', { shape: 'work', scope, limit: 100 })
+    // Thegram answers at most 20 rows; asking for more makes it flag the answer incomplete and refuse it.
+    const answer = await call('vault_query', { shape: 'work', scope, limit: WORK_ROWS })
     const items = list(answer.items).map((item) => {
       const i = record(item)
       return { ref: String(i.ref), title: String(i.title), status: String(i.status ?? ''), kind: String(i.kind ?? '') }
@@ -93,6 +96,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       mine: Number(answer.mine ?? 0),
       blocked: Number(answer.blocked ?? 0),
       total: Number(answer.total ?? items.length),
+      more: answer.more === true,
       items
     }
   })

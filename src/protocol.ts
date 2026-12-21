@@ -36,6 +36,8 @@ declare module 'orca' {
         mine: number
         blocked: number
         total: number
+        /** True when Thegram holds more of your work here than the rows returned. */
+        more: boolean
         items: { ref: string; title: string; status: string; kind: string }[]
       }
     }

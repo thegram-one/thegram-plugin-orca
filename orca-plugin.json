@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "thegram",
   "name": "Thegram",
-  "version": "5.19.1",
+  "version": "5.19.2",
   "description": "Thegram in Orca's sidebar: browse your vaults and open work, and give the agents Orca launches your knowledge base over MCP.",
   "author": { "name": "Roy Kim", "url": "https://thegram.one" },
   "repository": "https://github.com/thegram-one/thegram-plugin-orca",

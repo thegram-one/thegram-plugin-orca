@@ -216,7 +216,29 @@ test('work counts come from Thegram, and total falls back to the rows', async ()
     async () => {
       const worker = await mountWorker(main, { host })
       const work = await worker.request('work.list', { scope: 'Product' })
-      assert.deepEqual([work.mine, work.blocked, work.total, work.items.length], [2, 1, 2, 2])
+      assert.deepEqual([work.mine, work.blocked, work.total, work.items.length, work.more], [2, 1, 2, 2, false])
+      await worker.deactivate()
+    }
+  )
+})
+
+test('work asks for the 20 rows Thegram answers and reports when it holds more', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    () =>
+      answer({
+        ok: true,
+        mine: 41,
+        blocked: 0,
+        total: 41,
+        more: true,
+        items: Array.from({ length: 20 }, (_, n) => ({ ref: `@mounts/v1/a.gram#t${n}`, title: `Task ${n}`, status: 'open', kind: 'mine' }))
+      }),
+    async (seen) => {
+      const worker = await mountWorker(main, { host })
+      const work = await worker.request('work.list', { scope: 'ai-room' })
+      assert.deepEqual(seen[0]?.args, { shape: 'work', scope: 'ai-room', limit: 20 })
+      assert.deepEqual([work.mine, work.items.length, work.more], [41, 20, true])
       await worker.deactivate()
     }
   )
