@@ -1,11 +1,12 @@
 // `orca plugin check` renders the panel once per scenario, each with the worker on a fresh host.
+// The data is made up; it is also what the listing screenshots show.
 import { defineCheck } from 'orca/testing'
 
+const vault = (ref: string, name: string, access: 'write' | 'read') => ({ ref, name, kind: 'vault' as const, access })
+
 const vaults = {
-  entries: [
-    { ref: '@mounts/v1', name: 'Thegram-dev', kind: 'vault' as const },
-    { ref: '@mounts/v2', name: 'amaze-brain', kind: 'vault' as const }
-  ]
+  entries: [vault('@mounts/v1', 'Product', 'write'), vault('@mounts/v2', 'Engineering', 'write'), vault('@mounts/v3', 'Public data', 'read')],
+  more: false
 }
 
 export default defineCheck({
@@ -15,6 +16,20 @@ export default defineCheck({
     requests: {
       'key.status': () => ({ connected: true }),
       'vault.children': () => vaults
+    }
+  },
+  'connected, no vault': {
+    requests: {
+      'key.status': () => ({ connected: true }),
+      'vault.children': () => ({ entries: [], more: false })
+    }
+  },
+  'connected, Thegram did not answer': {
+    requests: {
+      'key.status': () => ({ connected: true }),
+      'vault.children': () => {
+        throw new Error('Thegram answered 503.')
+      }
     }
   }
 })

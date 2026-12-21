@@ -1,15 +1,17 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import * as main from './worker'
 
-type Seen = { url: string; init: RequestInit }
+type Seen = { url: string; init: RequestInit; tool: string; args: Record<string, unknown> }
 
 /** Swaps global fetch for one that records its calls and answers `reply`. */
-async function withFetch(reply: () => Response, run: (seen: Seen[]) => Promise<void>): Promise<void> {
+async function withFetch(reply: (call: Seen) => Response, run: (seen: Seen[]) => Promise<void>): Promise<void> {
   const real = globalThis.fetch
   const seen: Seen[] = []
   globalThis.fetch = (async (url: string, init: RequestInit) => {
-    seen.push({ url, init })
-    return reply()
+    const { params } = JSON.parse(String(init.body))
+    const call = { url, init, tool: params.name as string, args: params.arguments as Record<string, unknown> }
+    seen.push(call)
+    return reply(call)
   }) as typeof fetch
   try {
     await run(seen)
@@ -23,6 +25,9 @@ const answer = (structuredContent: unknown) =>
     headers: { 'content-type': 'application/json' }
   })
 
+const docs = (from: number, count: number) =>
+  Array.from({ length: count }, (_, i) => ({ kind: 'document', name: `d${from + i}`, ref: `@mounts/v1/d${from + i}.gram` }))
+
 test('without a key nothing leaves the machine', async () => {
   await withFetch(
     () => answer({}),
@@ -30,6 +35,7 @@ test('without a key nothing leaves the machine', async () => {
       const worker = await mountWorker(main, { host: mockHost() })
       assert.deepEqual(await worker.request('key.status'), { connected: false })
       await assert.rejects(worker.request('vault.children', { ref: '@mounts' }))
+      await assert.rejects(worker.request('search.find', { text: 'risk' }))
       assert.equal(seen.length, 0)
       await worker.deactivate()
     }
@@ -55,14 +61,26 @@ test('a good key is stored and sent only to the gateway, as a Bearer header, wit
     () =>
       answer({
         ok: true,
-        items: [{ kind: 'vaults', entries: [{ kind: 'vault', name: 'Thegram-dev', ref: '@mounts/v1' }] }]
+        items: [
+          {
+            kind: 'vaults',
+            entries: [
+              { kind: 'vault', name: 'Thegram-dev', ref: '@mounts/v1', access: 'write' },
+              { kind: 'vault', name: 'Public data', ref: '@mounts/hub', access: 'read' }
+            ]
+          }
+        ]
       }),
     async (seen) => {
       const worker = await mountWorker(main, { host })
       assert.deepEqual(await worker.request('key.save', { key: ' k-1 ' }), { connected: true })
       assert.deepEqual(host.data().secrets, { apiKey: 'k-1' })
       assert.deepEqual(await worker.request('vault.children', { ref: '@mounts' }), {
-        entries: [{ ref: '@mounts/v1', name: 'Thegram-dev', kind: 'vault' }]
+        entries: [
+          { ref: '@mounts/v1', name: 'Thegram-dev', kind: 'vault', access: 'write' },
+          { ref: '@mounts/hub', name: 'Public data', kind: 'vault', access: 'read' }
+        ],
+        more: false
       })
       assert.ok(seen.length >= 2)
       for (const { url, init } of seen) {
@@ -83,6 +101,122 @@ test('a tool error is reported, not read as an empty answer', async () => {
     async () => {
       const worker = await mountWorker(main, { host })
       await assert.rejects(worker.request('work.list', { scope: 'x' }), /AGENT_SCOPE_DENIED/)
+      await worker.deactivate()
+    }
+  )
+})
+
+test('a folder of 60 documents is read in two pages, by Thegram cursor', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    ({ args }) =>
+      args.cursor === '50'
+        ? answer({ ok: true, items: [{ kind: 'folder', total: 60, entries: docs(50, 10) }] })
+        : answer({ ok: true, items: [{ kind: 'folder', total: 60, more: '50', entries: docs(0, 50) }] }),
+    async (seen) => {
+      const worker = await mountWorker(main, { host })
+      const { entries, more } = await worker.request('vault.children', { ref: '@mounts/v1/Dev' })
+      assert.equal(entries.length, 60)
+      assert.equal(entries[59]?.name, 'd59')
+      assert.equal(more, false)
+      assert.deepEqual(
+        seen.map((s) => s.args.cursor),
+        [undefined, '50']
+      )
+      await worker.deactivate()
+    }
+  )
+})
+
+test('a huge folder stops at 500 entries and says there are more', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    ({ args }) => {
+      const from = Number(args.cursor ?? 0)
+      return answer({ ok: true, items: [{ kind: 'folder', more: String(from + 50), entries: docs(from, 50) }] })
+    },
+    async (seen) => {
+      const worker = await mountWorker(main, { host })
+      const { entries, more } = await worker.request('vault.children', { ref: '@mounts/v1/Big' })
+      assert.equal(entries.length, 500)
+      assert.equal(more, true)
+      assert.equal(seen.length, 10)
+      await worker.deactivate()
+    }
+  )
+})
+
+test('a long section is cut at 20,000 characters and flagged', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    ({ args }) => {
+      const n = Number(args.cursor ?? 0)
+      return answer({ ok: true, items: [{ kind: 'section', text: 'a'.repeat(8000), more: String(n + 1) }] })
+    },
+    async () => {
+      const worker = await mountWorker(main, { host })
+      const { text, truncated } = await worker.request('doc.section', { ref: '@mounts/v1/a.gram', heading: '## Risks' })
+      assert.equal(text.length, 20_000)
+      assert.equal(truncated, true)
+      await worker.deactivate()
+    }
+  )
+})
+
+test('a short section is whole and not flagged; the heading is read without its hashes', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    () => answer({ ok: true, items: [{ kind: 'section', text: '## Risks\nOne risk.' }] }),
+    async (seen) => {
+      const worker = await mountWorker(main, { host })
+      assert.deepEqual(await worker.request('doc.section', { ref: '@mounts/v1/a.gram', heading: '## Risks' }), {
+        text: '## Risks\nOne risk.',
+        truncated: false
+      })
+      assert.deepEqual(seen[0]?.args.refs, ['@mounts/v1/a.gram§Risks'])
+      await worker.deactivate()
+    }
+  )
+})
+
+test('search sends the words, caps the snippet and skips blank input', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    () =>
+      answer({
+        ok: true,
+        hits: [{ ref: '@mounts/v1/a.gram#r1', title: 'Pricing decision', type: 'decision', vault: 'Product', snippet: 'x'.repeat(500) }]
+      }),
+    async (seen) => {
+      const worker = await mountWorker(main, { host })
+      assert.deepEqual(await worker.request('search.find', { text: '   ' }), { hits: [] })
+      assert.equal(seen.length, 0)
+      const { hits } = await worker.request('search.find', { text: ' pricing ' })
+      assert.equal(hits[0]?.title, 'Pricing decision')
+      assert.equal(hits[0]?.snippet.length, 200)
+      assert.deepEqual(seen[0]?.args, { shape: 'find', text: 'pricing', limit: 20 })
+      await worker.deactivate()
+    }
+  )
+})
+
+test('work counts come from Thegram, and total falls back to the rows', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    () =>
+      answer({
+        ok: true,
+        mine: 2,
+        blocked: 1,
+        items: [
+          { ref: '@mounts/v1/a.gram#t1', title: 'Ship it', status: 'open', kind: 'mine' },
+          { ref: '@mounts/v1/a.gram#t2', title: 'Fix it', status: 'waiting', kind: 'blocked' }
+        ]
+      }),
+    async () => {
+      const worker = await mountWorker(main, { host })
+      const work = await worker.request('work.list', { scope: 'Product' })
+      assert.deepEqual([work.mine, work.blocked, work.total, work.items.length], [2, 1, 2, 2])
       await worker.deactivate()
     }
   )

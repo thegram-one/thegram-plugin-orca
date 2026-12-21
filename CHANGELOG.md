@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.19.1 — 2026-12-21
+
+- Folders and sections are read in full. A folder of more than 50 documents showed only its first page; the worker now follows Thegram's pages up to 500 entries and the panel says when more were left out. A long section is read in pages up to 20,000 characters and says when it was cut.
+- New Search tab: documents and records by their words, best match first.
+- The Work tab picks the first vault for you, shows how many items are yours, blocked and in all, and opens a row's document.
+- A document opens on its first section. Loading, empty and error states are drawn: placeholders while Thegram answers, a message when a key reaches no vault, and a callout with Try again when Thegram does not answer or refuses the key.
+- Shared vaults say they are read only. The panel carries the Thegram mark on its connect screen and header.
+- Listing: a cover and five screenshots made from made-up data.
+
 ## 5.19.0 — 2026-12-21
 
 - First release, at the same version as the Claude, Codex and API-key plugins.

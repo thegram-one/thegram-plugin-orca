@@ -4,6 +4,10 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { ask, list, record, type Json } from './thegram'
 
 const KEY = 'apiKey'
+/** Entries a folder listing may hold, and the pages read to get them (Thegram pages by 50). */
+const MAX_ENTRIES = 500
+const MAX_PAGES = 12
+/** The most Markdown one section gives the panel (Orca draws at most 64 KiB of it). */
 const MAX_SECTION = 20_000
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -12,8 +16,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (typeof key !== 'string' || !key) throw new Error('Add a Thegram API key first.')
     return ask(key, tool, args)
   }
-  const firstItem = async (ref: string): Promise<Json> =>
-    record(list((await call('vault_read', { refs: [ref] })).items)[0])
+
+  /** Reads one ref and follows Thegram's `more` cursor, handing each page to `take`, until `take` says stop. */
+  const readPages = async (ref: string, take: (item: Json) => boolean): Promise<{ first: Json; more: boolean }> => {
+    let first: Json = {}
+    let cursor: string | undefined
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const answer = await call('vault_read', { refs: [ref], ...(cursor ? { cursor } : {}) })
+      const item = record(list(answer.items)[0])
+      if (page === 0) first = item
+      cursor = typeof item.more === 'string' && item.more ? item.more : undefined
+      if (!take(item) || !cursor) break
+    }
+    return { first, more: Boolean(cursor) }
+  }
 
   orca.panels.handle('key.status', async () => ({ connected: Boolean(await orca.secrets.get(KEY)) }))
 
@@ -30,40 +46,70 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { connected: false }
   })
 
-  orca.panels.handle('vault.children', async ({ ref }) => ({
-    entries: list((await firstItem(ref)).entries).map((entry) => {
-      const e = record(entry)
-      const kind = e.kind === 'vault' ? 'vault' : e.kind === 'folder' ? 'folder' : 'document'
-      return { ref: String(e.ref), name: String(e.name), kind } as const
+  orca.panels.handle('vault.children', async ({ ref }) => {
+    const rows: unknown[] = []
+    const { more } = await readPages(ref, (item) => {
+      rows.push(...list(item.entries))
+      return rows.length < MAX_ENTRIES
     })
-  }))
+    return {
+      entries: rows.slice(0, MAX_ENTRIES).map((entry) => {
+        const e = record(entry)
+        const kind: 'vault' | 'folder' | 'document' =
+          e.kind === 'vault' ? 'vault' : e.kind === 'folder' ? 'folder' : 'document'
+        const access: 'write' | 'read' | undefined =
+          e.access === 'write' ? 'write' : e.access === 'read' ? 'read' : undefined
+        return { ref: String(e.ref), name: String(e.name), kind, ...(access ? { access } : {}) }
+      }),
+      more: more || rows.length > MAX_ENTRIES
+    }
+  })
 
   orca.panels.handle('doc.outline', async ({ ref }) => {
-    const item = await firstItem(ref)
+    const { first } = await readPages(ref, () => false)
     return {
-      title: String(item.title ?? ref),
-      open: typeof item.open === 'string' ? item.open : null,
-      headings: list(item.outline).map(String)
+      title: String(first.title ?? ref),
+      open: typeof first.open === 'string' ? first.open : null,
+      headings: list(first.outline).map(String)
     }
   })
 
   orca.panels.handle('doc.section', async ({ ref, heading }) => {
-    const item = await firstItem(`${ref}§${heading.replace(/^#+\s*/, '')}`)
-    return { text: String(item.text ?? '').slice(0, MAX_SECTION) }
+    let text = ''
+    const { more } = await readPages(`${ref}§${heading.replace(/^#+\s*/, '')}`, (item) => {
+      text += String(item.text ?? '')
+      return text.length < MAX_SECTION
+    })
+    return { text: text.slice(0, MAX_SECTION), truncated: more || text.length > MAX_SECTION }
   })
 
   orca.panels.handle('work.list', async ({ scope }) => {
     const answer = await call('vault_query', { shape: 'work', scope, limit: 100 })
+    const items = list(answer.items).map((item) => {
+      const i = record(item)
+      return { ref: String(i.ref), title: String(i.title), status: String(i.status ?? ''), kind: String(i.kind ?? '') }
+    })
     return {
       mine: Number(answer.mine ?? 0),
       blocked: Number(answer.blocked ?? 0),
-      items: list(answer.items).map((item) => {
-        const i = record(item)
+      total: Number(answer.total ?? items.length),
+      items
+    }
+  })
+
+  orca.panels.handle('search.find', async ({ text, scope }) => {
+    const words = text.trim()
+    if (!words) return { hits: [] }
+    const answer = await call('vault_query', { shape: 'find', text: words, limit: 20, ...(scope ? { scope } : {}) })
+    return {
+      hits: list(answer.hits).map((hit) => {
+        const h = record(hit)
         return {
-          ref: String(i.ref),
-          title: String(i.title),
-          status: String(i.status ?? ''),
-          kind: String(i.kind ?? '')
+          ref: String(h.ref),
+          title: String(h.title ?? h.ref),
+          type: String(h.type ?? ''),
+          vault: String(h.vault ?? ''),
+          snippet: String(h.snippet ?? '').slice(0, 200)
         }
       })
     }
