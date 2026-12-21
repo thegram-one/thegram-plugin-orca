@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  One listing image: a caption on the left and one or two panel shots on the right.
+  Query: kicker, title, sub, imgs (comma list from shots/), h (crop height of a shot, px), z (zoom), note (small text).
+  render.sh turns each into a 1600x1000 PNG with headless Chrome.
+-->
+<meta charset="utf-8" />
+<title>Thegram for Orca</title>
+<style>
+  :root {
+    --bg0: #070a14;
+    --bg1: #131a33;
+    --accent: #7c9cff;
+    --text: #f2f5ff;
+    --muted: #a9b4d6;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1600px; height: 1000px; overflow: hidden; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', system-ui, sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(900px 700px at 82% 18%, rgba(124, 156, 255, 0.22), transparent 70%),
+      radial-gradient(700px 600px at 8% 96%, rgba(94, 234, 212, 0.12), transparent 70%),
+      linear-gradient(135deg, var(--bg0), var(--bg1));
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    padding: 0 112px 0 120px;
+    gap: 80px;
+  }
+  .copy { max-width: 640px; }
+  .brand { display: flex; align-items: center; gap: 16px; margin-bottom: 44px; }
+  .brand img { width: 56px; height: 56px; border-radius: 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); }
+  .kicker { font-size: 24px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  h1 { font-size: 68px; line-height: 1.06; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 28px; }
+  .sub { font-size: 29px; line-height: 1.45; color: var(--muted); }
+  .shots { display: flex; gap: 40px; align-items: flex-start; }
+  .shot {
+    width: 438px;
+    overflow: hidden;
+    background: #000;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 6px rgba(255, 255, 255, 0.04);
+    zoom: var(--z, 1.34);
+  }
+  .shot img { display: block; width: 438px; height: auto; }
+  .note { position: fixed; right: 40px; bottom: 28px; font-size: 18px; color: rgba(169, 180, 214, 0.7); }
+</style>
+<body>
+  <div class="copy">
+    <div class="brand"><img src="../../assets/icon.png" alt="" /><span class="kicker" id="kicker"></span></div>
+    <h1 id="title"></h1>
+    <p class="sub" id="sub"></p>
+  </div>
+  <div class="shots" id="shots"></div>
+  <div class="note" id="note"></div>
+  <script>
+    const q = new URLSearchParams(location.search)
+    document.getElementById('kicker').textContent = q.get('kicker') || 'Thegram for Orca'
+    document.getElementById('title').textContent = q.get('title') || ''
+    document.getElementById('sub').textContent = q.get('sub') || ''
+    document.getElementById('note').textContent = q.get('note') || ''
+    document.documentElement.style.setProperty('--z', q.get('z') || '1.34')
+    const crop = Number(q.get('h') || 800)
+    for (const name of (q.get('imgs') || '').split(',').filter(Boolean)) {
+      const box = document.createElement('div')
+      box.className = 'shot'
+      box.style.height = crop + 'px'
+      const img = document.createElement('img')
+      img.src = 'shots/' + name
+      box.appendChild(img)
+      document.getElementById('shots').appendChild(box)
+    }
+  </script>
+</body>
