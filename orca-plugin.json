@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "thegram",
+  "name": "Thegram",
+  "version": "5.19.0",
+  "description": "Thegram in Orca's sidebar: browse your vaults and open work, and give the agents Orca launches your knowledge base over MCP.",
+  "author": { "name": "Roy Kim", "url": "https://thegram.one" },
+  "repository": "https://github.com/thegram-one/thegram-plugin-orca",
+  "homepage": "https://thegram.one",
+  "license": "Apache-2.0",
+  "icon": "assets/icon.png",
+  "engines": { "orca": ">=1.4.276" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "thegram",
+        "title": "Thegram",
+        "icon": "book",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "mcpServers": [{ "name": "thegram", "url": "https://vault.thegram.one/mcp" }]
+  },
+  "capabilities": [{ "kind": "secrets:own" }]
+}

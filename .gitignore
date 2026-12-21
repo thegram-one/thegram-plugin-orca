@@ -1,0 +1,6 @@
+.DS_Store
+.env
+*.token
+node_modules/
+# Typings and shots Orca writes for the plugin author; never committed.
+.orca/
