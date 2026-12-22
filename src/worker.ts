@@ -106,16 +106,43 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!words) return { hits: [] }
     const answer = await call('vault_query', { shape: 'find', text: words, limit: 20, ...(scope ? { scope } : {}) })
     return {
-      hits: list(answer.hits).map((hit) => {
-        const h = record(hit)
-        return {
-          ref: String(h.ref),
-          title: String(h.title ?? h.ref),
-          type: String(h.type ?? ''),
-          vault: String(h.vault ?? ''),
-          snippet: String(h.snippet ?? '').slice(0, 200)
+      hits: rows(answer).map((h) => ({
+        ref: String(h.ref),
+        title: String(h.title || h.ref),
+        type: String(h.type ?? ''),
+        vault: String(h.vault ?? ''),
+        snippet: String(h.snippet ?? '').slice(0, 200)
+      }))
+    }
+  })
+}
+
+/**
+ * The hits of a find, best first. Thegram lists them by document, each unit as `[id, title, text, place, more?]`, and `ref` shows how a
+ * unit's ref is made. A server that does not do so yet answers one row for each hit.
+ */
+function rows(answer: Json): Json[] {
+  const found: { place: number; hit: Json }[] = []
+  for (const entry of list(answer.hits)) {
+    const document = record(entry)
+    if (!Array.isArray(document.units)) {
+      found.push({ place: found.length, hit: document })
+      continue
+    }
+    const ref = String(answer.ref).replace('{doc}', () => String(document.doc))
+    for (const unit of document.units) {
+      const [id, title, text, place, more] = list(unit)
+      found.push({
+        place: Number(place),
+        hit: {
+          ref: ref.replace('{id}', () => String(id)).replace(/#$/, ''),
+          title: title || document.doc,
+          type: record(more).type ?? answer.type,
+          vault: document.vault,
+          snippet: text
         }
       })
     }
-  })
+  }
+  return found.sort((a, b) => a.place - b.place).map(({ hit }) => hit)
 }
