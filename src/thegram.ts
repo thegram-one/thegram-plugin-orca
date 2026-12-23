@@ -1,6 +1,3 @@
-// One call to Thegram's MCP gateway. The gateway answers a plain tools/call with the tool's own
-// answer in `structuredContent`; no initialize or session is needed. The key goes only to this
-// address, and a redirect is an error, so it can never follow one elsewhere.
 const ENDPOINT = 'https://vault.thegram.one/mcp'
 const TIMEOUT_MS = 25_000
 

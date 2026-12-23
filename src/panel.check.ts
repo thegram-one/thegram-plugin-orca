@@ -1,5 +1,3 @@
-// `orca plugin check` renders the panel once per scenario, each with the worker on a fresh host.
-// The data is made up; it is also what the listing screenshots show.
 import { defineCheck } from 'orca/testing'
 
 const vault = (ref: string, name: string, access: 'write' | 'read') => ({ ref, name, kind: 'vault' as const, access })

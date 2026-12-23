@@ -1,5 +1,3 @@
-// The Thegram sidebar. It has no network: every read goes to src/worker.ts with plugin.request.
-// No build step: Orca strips the types and compiles the JSX when the panel loads.
 import {
   atom,
   Badge,
@@ -57,10 +55,10 @@ type Work = { mine: number; blocked: number; total: number; more: boolean; items
 const KEYS_URL = 'https://vault.thegram.one/settings/ai-connect'
 
 const connected = atom<boolean | null>(null)
-const draft = atom('') // unkeyed: the key is never persisted by the panel
+const draft = atom('')
 const connecting = atom(false)
 const notice = atom<string | null>(null)
-const roots = atom<Node[] | null>(null) // null while the first listing loads
+const roots = atom<Node[] | null>(null)
 const openKeys = atom<string[]>([])
 const doc = atom<Doc | null>(null)
 const tab = atom('tab', 'vaults', { persist: 'plugin' })
@@ -71,7 +69,6 @@ const query = atom('')
 const hits = atom<Hit[] | null>(null)
 const searching = atom(false)
 
-/** What a rejected plugin.request says, without the worker-error prefix Orca puts in front. */
 function fail(error: unknown): void {
   const message = error instanceof Error ? error.message : String(error)
   const at = message.indexOf('action_failed: ')
@@ -107,7 +104,6 @@ const toItems = (nodes: Node[]): TreeItem[] =>
         }
       : {})
   }))
-/** A hit or work ref names a record (`doc#id`) or a section (`doc§heading`); the document is what opens. */
 const docRefOf = (ref: string): string => ref.split('#')[0]!.split('§')[0]!
 const headingLevel = (h: string): number => /^#+/.exec(h)?.[0].length ?? 2
 const headingTitle = (h: string): string => h.replace(/^#+\s*/, '')
@@ -135,7 +131,6 @@ async function loadWork(vault: string): Promise<void> {
   }
 }
 
-/** The Work tab shows one vault: the one picked before if it is still there, else the first. */
 async function ensureWork(): Promise<void> {
   const names = (read(roots) ?? []).filter((n) => n.kind === 'vault').map((n) => n.name)
   const wanted = names.includes(read(scope)) ? read(scope) : names[0]
@@ -196,7 +191,6 @@ async function showSection(heading: string): Promise<void> {
   }
 }
 
-/** Opens a document and shows its first section, so the page is never empty. */
 async function openDocument(ref: string): Promise<void> {
   try {
     const outline = await plugin.request('doc.outline', { ref })

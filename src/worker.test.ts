@@ -3,7 +3,6 @@ import * as main from './worker'
 
 type Seen = { url: string; init: RequestInit; tool: string; args: Record<string, unknown> }
 
-/** Swaps global fetch for one that records its calls and answers `reply`. */
 async function withFetch(reply: (call: Seen) => Response, run: (seen: Seen[]) => Promise<void>): Promise<void> {
   const real = globalThis.fetch
   const seen: Seen[] = []

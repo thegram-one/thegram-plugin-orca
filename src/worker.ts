@@ -1,15 +1,10 @@
-// The plugin's worker: the only part that talks to Thegram. The panel has no network, so it asks
-// with plugin.request; the API key lives in orca.secrets and never reaches the panel.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { ask, list, record, type Json } from './thegram'
 
 const KEY = 'apiKey'
-/** Entries a folder listing may hold, and the pages read to get them (Thegram pages by 50). */
 const MAX_ENTRIES = 500
 const MAX_PAGES = 12
-/** The most Markdown one section gives the panel (Orca draws at most 64 KiB of it). */
 const MAX_SECTION = 20_000
-/** The most work rows Thegram gives in one answer. */
 const WORK_ROWS = 20
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -19,7 +14,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     return ask(key, tool, args)
   }
 
-  /** Reads one ref and follows Thegram's `more` cursor, handing each page to `take`, until `take` says stop. */
   const readPages = async (ref: string, take: (item: Json) => boolean): Promise<{ first: Json; more: boolean }> => {
     let first: Json = {}
     let cursor: string | undefined
@@ -38,7 +32,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('key.save', async ({ key }) => {
     const trimmed = key.trim()
     if (!trimmed) throw new Error('Paste the key first.')
-    await ask(trimmed, 'vault_read', { refs: ['@mounts'] }) // a refused key is never stored
+    await ask(trimmed, 'vault_read', { refs: ['@mounts'] })
     await orca.secrets.set(KEY, trimmed)
     return { connected: true }
   })
@@ -86,7 +80,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('work.list', async ({ scope }) => {
-    // Thegram answers at most 20 rows; asking for more makes it flag the answer incomplete and refuse it.
     const answer = await call('vault_query', { shape: 'work', scope, limit: WORK_ROWS })
     const items = list(answer.items).map((item) => {
       const i = record(item)
@@ -117,10 +110,6 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 }
 
-/**
- * The hits of a find, best first. Thegram lists them by document, each unit as `[id, title, text, place, more?]`, and `ref` shows how a
- * unit's ref is made. A server that does not do so yet answers one row for each hit.
- */
 function rows(answer: Json): Json[] {
   const found: { place: number; hit: Json }[] = []
   for (const entry of list(answer.hits)) {
