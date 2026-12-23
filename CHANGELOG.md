@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 5.19.3 — 2026-12-23
 
-- Search reads the shorter answer Thegram is about to give, which lists hits by document. It still reads the one it gives today.
+- Search reads the shorter answer Thegram is about to give, which lists hits by document. It still reads the one it gives today. Update before Thegram changes over: an older version would show rows without a name.
 
 ## 5.19.2 — 2026-12-21
 
