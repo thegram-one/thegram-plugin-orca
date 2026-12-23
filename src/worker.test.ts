@@ -200,6 +200,33 @@ test('search sends the words, caps the snippet and skips blank input', async () 
   )
 })
 
+test('hits listed by document are read best first, each with a ref that opens it', async () => {
+  const host = mockHost({ secrets: { apiKey: 'k-1' } })
+  await withFetch(
+    () =>
+      answer({
+        ok: true,
+        shape: 'find',
+        type: 'decision',
+        ref: '@mounts/{doc}.gram#{id}',
+        hits: [
+          { doc: 'v1/plan', vault: 'Product', units: [['r2', 'Trial length', 'Two weeks.', 3], ['r9', 'Pricing $& decision', 'x'.repeat(500), 1]] },
+          { doc: 'v2/pricing', vault: 'Sales', units: [['', '', '', 2, { type: 'document' }]] }
+        ]
+      }),
+    async () => {
+      const worker = await mountWorker(main, { host })
+      const { hits } = await worker.request('search.find', { text: 'pricing' })
+      assert.deepEqual(hits, [
+        { ref: '@mounts/v1/plan.gram#r9', title: 'Pricing $& decision', type: 'decision', vault: 'Product', snippet: 'x'.repeat(200) },
+        { ref: '@mounts/v2/pricing.gram', title: 'v2/pricing', type: 'document', vault: 'Sales', snippet: '' },
+        { ref: '@mounts/v1/plan.gram#r2', title: 'Trial length', type: 'decision', vault: 'Product', snippet: 'Two weeks.' }
+      ])
+      await worker.deactivate()
+    }
+  )
+})
+
 test('work counts come from Thegram, and total falls back to the rows', async () => {
   const host = mockHost({ secrets: { apiKey: 'k-1' } })
   await withFetch(

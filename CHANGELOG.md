@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.19.3 — 2026-12-23
+
+- Search reads the shorter answer Thegram is about to give, which lists hits by document. It still reads the one it gives today. Update before Thegram changes over: an older version would show rows without a name.
+
 ## 5.19.2 — 2026-12-21
 
 - The Work tab no longer fails on a vault where more than 20 items are yours. The panel asked Thegram for 100 rows; Thegram answers at most 20 and refused the rest as incomplete, so the tab showed an error. It now asks for 20 and says "Showing the first 20 of N that are yours" when there are more.
