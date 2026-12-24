@@ -3,13 +3,13 @@ export {}
 declare module 'orca' {
   interface PluginRequests {
     'key.status': { output: { connected: boolean } }
-    'key.save': { input: { key: string }; output: { connected: boolean } }
-    'key.clear': { output: { connected: boolean } }
+    'key.save': { input: { key: string }; output: PluginRequestOutput<'vault.children'> }
+    'key.clear': {}
     'vault.children': {
-      input: { ref: string }
+      input: { ref: string; cursor: string }
       output: {
-        entries: { ref: string; name: string; kind: 'vault' | 'folder' | 'document'; access?: 'write' | 'read' }[]
-        more: boolean
+        entries: { ref: string; name: string; kind: 'vault' | 'folder' | 'document'; readOnly: boolean }[]
+        more: string
       }
     }
     'doc.outline': {
@@ -17,8 +17,8 @@ declare module 'orca' {
       output: { title: string; open: string | null; headings: string[] }
     }
     'doc.section': {
-      input: { ref: string; heading: string }
-      output: { text: string; truncated: boolean }
+      input: { ref: string; heading: string; cursor: string }
+      output: { text: string; more: string }
     }
     'work.list': {
       input: { scope: string }
@@ -27,11 +27,11 @@ declare module 'orca' {
         blocked: number
         total: number
         more: boolean
-        items: { ref: string; title: string; status: string; kind: string }[]
+        items: { ref: string; title: string; status: string }[]
       }
     }
     'search.find': {
-      input: { text: string; scope?: string }
+      input: { text: string }
       output: { hits: { ref: string; title: string; type: string; vault: string; snippet: string }[] }
     }
   }

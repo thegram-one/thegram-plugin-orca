@@ -28,224 +28,285 @@ import {
   Text,
   Tree,
   update,
+  type OrcaNode,
+  type PluginRequestArgs,
+  type PluginRequestInput,
+  type PluginRequestOutput,
+  type PluginRequests,
   type TreeItem
 } from 'orca'
 
-type Node = {
-  ref: string
-  name: string
-  kind: 'vault' | 'folder' | 'document'
-  access?: 'write' | 'read'
-  children?: Node[]
-  more?: boolean
-}
-type Doc = {
-  ref: string
-  title: string
-  open: string | null
-  headings: string[]
-  heading?: string
-  text?: string
-  truncated?: boolean
-  loading?: boolean
-}
-type Hit = { ref: string; title: string; type: string; vault: string; snippet: string }
-type Work = { mine: number; blocked: number; total: number; more: boolean; items: { ref: string; title: string; status: string }[] }
+type Listing = PluginRequestOutput<'vault.children'>
+type Entry = Listing['entries'][number]
+type Folder = { entries: Entry[]; more: boolean }
+type Section = { text: string; more: boolean }
+type Doc = PluginRequestOutput<'doc.outline'> & { ref: string; heading?: string; sections: Record<string, Section> }
+type Job = (signal: AbortSignal) => Promise<() => void>
 
 const KEYS_URL = 'https://vault.thegram.one/settings/ai-connect'
+const MOUNTS = '@mounts'
+const MAX_ENTRIES = 500
+const MAX_SECTION = 20_000
+const MAX_SNIPPET = 200
+const MAX_LABEL = 1000
+const MAX_PAGES = 12
+const TREE_DEPTH = 16
+const TREE_CHARS = 470_000
+const ITEM_CHARS = 240
+const ICON = { vault: 'database', folder: 'folder', document: 'file' } as const
 
 const connected = atom<boolean | null>(null)
 const draft = atom('')
-const connecting = atom(false)
-const notice = atom<string | null>(null)
-const roots = atom<Node[] | null>(null)
+const busy = atom<string[]>([])
+const notice = atom<{ lane: string; message: string; again: () => void } | null>(null)
+const folders = atom<Record<string, Folder>>({})
 const openKeys = atom<string[]>([])
 const doc = atom<Doc | null>(null)
 const tab = atom('tab', 'vaults', { persist: 'plugin' })
 const scope = atom('scope', '', { persist: 'plugin' })
-const work = atom<Work | null>(null)
-const workLoading = atom(false)
+const work = atom<PluginRequestOutput<'work.list'> | null>(null)
 const query = atom('')
-const hits = atom<Hit[] | null>(null)
-const searching = atom(false)
+const hits = atom<PluginRequestOutput<'search.find'>['hits'] | null>(null)
 
-function fail(error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error)
-  const at = message.indexOf('action_failed: ')
-  set(notice, at >= 0 ? message.slice(at + 'action_failed: '.length) : message)
+const lanes = new Map<string, AbortController>()
+
+function stop(lane: string): void {
+  lanes.get(lane)?.abort()
+  lanes.delete(lane)
+  update(busy, (all) => all.filter((name) => name !== lane))
 }
 
-const graft = (nodes: Node[], ref: string, children: Node[], more: boolean): Node[] =>
-  nodes.map((n) =>
-    n.ref === ref ? { ...n, children, more } : n.children ? { ...n, children: graft(n.children, ref, children, more) } : n
-  )
-const find = (nodes: Node[], ref: string): Node | undefined => {
-  for (const n of nodes) {
-    const hit = n.ref === ref ? n : n.children && find(n.children, ref)
-    if (hit) return hit
-  }
-}
-const ICON = { vault: 'database', folder: 'folder', document: 'file' } as const
-const toItems = (nodes: Node[]): TreeItem[] =>
-  nodes.map((n) => ({
-    key: n.ref,
-    label: n.name,
-    icon: ICON[n.kind],
-    ...(n.access === 'read' ? { description: 'Shared, read only' } : {}),
-    hasChildren: n.kind !== 'document',
-    ...(n.children
-      ? {
-          children: [
-            ...toItems(n.children),
-            ...(n.more
-              ? [{ key: `${n.ref}:more`, label: 'More entries are not shown', icon: 'more' as const, disabled: true }]
-              : [])
-          ]
-        }
-      : {})
-  }))
-const docRefOf = (ref: string): string => ref.split('#')[0]!.split('§')[0]!
-const headingLevel = (h: string): number => /^#+/.exec(h)?.[0].length ?? 2
-const headingTitle = (h: string): string => h.replace(/^#+\s*/, '')
-
-async function loadRoots(): Promise<void> {
+async function run(lane: string, job: Job): Promise<void> {
+  stop(lane)
+  const control = new AbortController()
+  lanes.set(lane, control)
+  update(busy, (all) => [...all, lane])
+  update(notice, (shown) => (shown?.lane === lane ? null : shown))
+  let settle: () => void
   try {
-    const { entries } = await plugin.request('vault.children', { ref: '@mounts' })
-    set(roots, entries)
-    set(notice, null)
+    settle = await job(control.signal)
   } catch (error) {
-    set(roots, [])
-    fail(error)
+    const message = (error instanceof Error ? error.message : String(error)).replace(/^.*?action_failed: /s, '')
+    settle = () => set(notice, { lane, message, again: () => void run(lane, job) })
   }
+  if (control.signal.aborted) return
+  stop(lane)
+  settle()
 }
 
-async function loadWork(vault: string): Promise<void> {
-  set(scope, vault)
-  set(workLoading, true)
-  try {
-    set(work, await plugin.request('work.list', { scope: vault }))
-  } catch (error) {
-    fail(error)
-  } finally {
-    set(workLoading, false)
-  }
-}
-
-async function ensureWork(): Promise<void> {
-  const names = (read(roots) ?? []).filter((n) => n.kind === 'vault').map((n) => n.name)
-  const wanted = names.includes(read(scope)) ? read(scope) : names[0]
-  if (wanted && (read(work) === null || wanted !== read(scope))) await loadWork(wanted)
-}
-
-async function start(): Promise<void> {
-  await loadRoots()
-  if (read(tab) === 'work') await ensureWork()
-}
-
-async function connect(): Promise<void> {
-  set(connecting, true)
-  try {
-    await plugin.request('key.save', { key: read(draft) })
-    set(draft, '')
-    set(connected, true)
-    set(notice, null)
-    await start()
-  } catch (error) {
-    fail(error)
-  } finally {
-    set(connecting, false)
-  }
-}
-
-async function disconnect(): Promise<void> {
-  await plugin.request('key.clear')
-  set(connected, false)
+function act(lane: string, job: Job): Promise<void> {
   set(notice, null)
-  set(roots, null)
-  set(doc, null)
-  set(work, null)
-  set(hits, null)
+  return run(lane, job)
 }
 
-async function toggle(ref: string, open: boolean): Promise<void> {
-  update(openKeys, (keys) => (open ? [...keys, ref] : keys.filter((k) => k !== ref)))
-  if (!open || find(read(roots) ?? [], ref)?.children) return
-  try {
-    const { entries, more } = await plugin.request('vault.children', { ref })
-    update(roots, (nodes) => graft(nodes ?? [], ref, entries, more))
-  } catch (error) {
-    fail(error)
+async function request<K extends keyof PluginRequests>(
+  signal: AbortSignal,
+  name: K,
+  input?: PluginRequestInput<K>
+): Promise<PluginRequestOutput<K>> {
+  const answer = await plugin.request(name, ...([input, { signal }] as PluginRequestArgs<K>))
+  signal.throwIfAborted()
+  return answer
+}
+
+async function pages<P extends { more: string }>(
+  ask: (cursor: string) => Promise<P>,
+  add: (page: P) => boolean,
+  early: () => unknown
+): Promise<boolean> {
+  let cursor = ''
+  for (let page = 1; ; page++) {
+    const answer = await ask(cursor)
+    cursor = answer.more
+    if (!add(answer) || !cursor || page === MAX_PAGES) return Boolean(cursor)
+    if (page === 1) early()
   }
 }
 
-async function showSection(heading: string): Promise<void> {
-  const current = read(doc)
-  if (!current) return
-  set(doc, { ...current, heading, loading: true })
-  try {
-    const { text, truncated } = await plugin.request('doc.section', { ref: current.ref, heading })
-    set(doc, { ...current, heading, text, truncated, loading: false })
-  } catch (error) {
-    set(doc, { ...current, heading, loading: false })
-    fail(error)
-  }
+const cut = (text: string, length: number): string => text.slice(0, length).replace(/[\uD800-\uDBFF]$/, '')
+const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+const mounts = (): Entry[] => (read(folders)[MOUNTS]?.entries ?? []).filter((entry) => entry.kind === 'vault')
+const docRefOf = (ref: string): string => ref.replace(/[#§].*$/s, '')
+const headingLevel = (heading: string): number => /^#+/.exec(heading)?.[0].length ?? 2
+const headingTitle = (heading: string): string => heading.replace(/^#+\s*/, '')
+
+const load = (ref: string, first?: Listing): Promise<void> =>
+  run(ref, async (signal) => {
+    const entries = new Map<string, Entry>()
+    const show = (more: boolean): void => {
+      const folder = { entries: [...entries.values()].slice(0, MAX_ENTRIES), more: more || entries.size > MAX_ENTRIES }
+      update(folders, (all) => ({ ...all, [ref]: folder }))
+    }
+    const more = await pages(
+      async (cursor) => (!cursor && first) || request(signal, 'vault.children', { ref, cursor }),
+      (page) => {
+        for (const entry of page.entries) entries.set(entry.ref, entry)
+        return entries.size < MAX_ENTRIES
+      },
+      () => ref in read(folders) || show(true)
+    )
+    return () => {
+      show(more)
+      for (const key of read(openKeys)) if (entries.has(key)) void load(key)
+      if (ref === MOUNTS && read(tab) === 'work') ensureWork()
+    }
+  })
+
+function toggle(ref: string, open: boolean): void {
+  update(openKeys, (keys) => [...keys.filter((key) => key !== ref), ...(open ? [ref] : [])])
+  if (open && !read(folders)[ref] && !read(busy).includes(ref)) void load(ref)
 }
 
-async function openDocument(ref: string): Promise<void> {
-  try {
-    const outline = await plugin.request('doc.outline', { ref })
-    set(doc, { ref, ...outline })
-    set(notice, null)
-    const first = outline.headings.find((h) => headingLevel(h) === 2) ?? outline.headings[0]
-    if (first) await showSection(first)
-  } catch (error) {
-    fail(error)
-  }
+function loadWork(vault: string): Promise<void> {
+  if (vault !== read(scope)) set(work, null)
+  set(scope, vault)
+  return run('work', async (signal) => {
+    const answer = await request(signal, 'work.list', { scope: vault })
+    return () => set(work, answer)
+  })
 }
 
-async function runSearch(): Promise<void> {
-  const text = read(query).trim()
-  if (!text) return
-  set(searching, true)
-  try {
-    set(hits, (await plugin.request('search.find', { text })).hits)
-    set(notice, null)
-  } catch (error) {
-    fail(error)
-  } finally {
-    set(searching, false)
-  }
+function ensureWork(): void {
+  const vaults = mounts()
+  const vault = vaults.find((v) => v.ref === read(scope) || v.name === read(scope)) ?? vaults[0]
+  if (!vault || (vault.ref === read(scope) && (read(work) || read(busy).includes('work')))) return
+  void loadWork(vault.ref)
 }
 
-async function refresh(): Promise<void> {
-  await loadRoots()
-  const vault = read(scope)
-  if (read(tab) === 'work' && vault) await loadWork(vault)
+function reload(): void {
+  set(notice, null)
+  void load(MOUNTS)
+  if (read(tab) === 'work' && read(scope)) void loadWork(read(scope))
 }
 
 export function setup(): void {
-  plugin
-    .request('key.status')
-    .then(async ({ connected: yes }) => {
-      set(connected, yes)
-      if (yes) await start()
-    })
-    .catch((error) => {
+  void run('key', async (signal) => {
+    const status = await request(signal, 'key.status').catch((error) => {
       set(connected, false)
-      fail(error)
+      throw error
     })
+    return () => {
+      set(connected, status.connected)
+      if (status.connected) reload()
+    }
+  })
+}
+
+const connect = (): Promise<void> =>
+  act('key', async (signal) => {
+    const vaults = await request(signal, 'key.save', { key: read(draft) })
+    return () => {
+      set(draft, '')
+      set(connected, true)
+      void load(MOUNTS, vaults)
+    }
+  })
+
+const disconnect = (): Promise<void> =>
+  act('key', async (signal) => {
+    await request(signal, 'key.clear')
+    return () => {
+      for (const lane of lanes.keys()) stop(lane)
+      set(connected, false)
+      set(folders, {})
+      set(openKeys, [])
+      set(doc, null)
+      set(work, null)
+      set(hits, null)
+    }
+  })
+
+async function readSection(signal: AbortSignal, heading: string): Promise<() => void> {
+  const { ref, sections } = read(doc)!
+  let text = ''
+  const show = (more: boolean): void => {
+    const section = { text: cut(text, MAX_SECTION), more: more || text.length > MAX_SECTION }
+    update(doc, (d) => d && { ...d, sections: { ...d.sections, [heading]: section } })
+  }
+  update(doc, (d) => d && { ...d, heading })
+  const more = await pages(
+    (cursor) => request(signal, 'doc.section', { ref, heading, cursor }),
+    (page) => (text += page.text).length < MAX_SECTION,
+    () => heading in sections || show(true)
+  )
+  return () => show(more)
+}
+
+const openDocument = (ref: string): Promise<void> =>
+  act('doc', async (signal) => {
+    const outline = await request(signal, 'doc.outline', { ref })
+    const first = outline.headings.find((heading) => headingLevel(heading) === 2) ?? outline.headings[0]
+    set(doc, { ...outline, ref, sections: {} })
+    return first ? readSection(signal, first) : () => {}
+  })
+
+function closeDocument(): void {
+  stop('doc')
+  set(doc, null)
+  set(notice, null)
+}
+
+function search(): void {
+  const text = read(query).trim()
+  if (!text) return
+  void act('search', async (signal) => {
+    const answer = await request(signal, 'search.find', { text })
+    return () => set(hits, answer.hits)
+  })
+}
+
+function drawTree(): { items: TreeItem[]; expanded: string[] } {
+  const expanded: string[] = []
+  let room = TREE_CHARS
+  const draw = (ref: string, depth: number): TreeItem[] => {
+    const { entries, more } = read(folders)[ref] ?? { entries: [], more: false }
+    const canOpen = (entry: Entry): boolean => entry.kind !== 'document' && depth < TREE_DEPTH
+    const isOpen = (entry: Entry): boolean => canOpen(entry) && read(openKeys).includes(entry.ref)
+    const shown = entries.filter((entry) => {
+      room -= Math.max(ITEM_CHARS, 110 + JSON.stringify(entry).length) * (isOpen(entry) ? 3 : 1)
+      return room >= 0 && entry.ref.length <= MAX_LABEL
+    })
+    const items = shown.map((entry): TreeItem => {
+      const open = isOpen(entry)
+      const loading = read(busy).includes(entry.ref) && !(entry.ref in read(folders))
+      if (open) expanded.push(entry.ref)
+      return {
+        key: entry.ref,
+        label: entry.name,
+        icon: ICON[entry.kind],
+        hasChildren: canOpen(entry),
+        ...(entry.readOnly ? { description: 'Shared, read only' } : {}),
+        ...(open && !loading ? { children: draw(entry.ref, depth + 1) } : {})
+      }
+    })
+    if (more || shown.length < entries.length) {
+      const label = read(busy).includes(ref) ? 'Loading more entries' : 'More entries are not shown'
+      items.push({ key: `${ref}/`, label, icon: 'more', disabled: true })
+    }
+    return items
+  }
+  return { items: draw(MOUNTS, 1), expanded }
+}
+
+function Note({ children }: { children: OrcaNode }) {
+  return (
+    <Text muted size="xs">
+      {children}
+    </Text>
+  )
 }
 
 function Problem() {
-  const message = read(notice) ?? ''
-  const keyIssue = /refused the key/i.test(message)
+  const problem = read(notice)
+  if (!problem) return null
+  const refused = /refused the key/i.test(problem.message)
   return (
-    <Callout tone="danger" title={keyIssue ? 'Thegram refused the key' : 'Thegram did not answer'}>
+    <Callout tone="danger" title={refused ? 'Thegram refused the key' : 'Thegram did not answer'}>
       <Stack gap="sm">
-        <Text size="sm">{message}</Text>
+        <Text size="sm">{problem.message}</Text>
         <Row gap="xs">
-          <Button size="sm" variant="outline" onPress={keyIssue ? disconnect : refresh}>
-            {keyIssue ? 'Add a new key' : 'Try again'}
+          <Button size="sm" variant="outline" onPress={refused ? disconnect : problem.again}>
+            {refused ? 'Add a new key' : 'Try again'}
           </Button>
           <Button size="sm" variant="ghost" onPress={() => set(notice, null)}>
             Dismiss
@@ -257,6 +318,7 @@ function Problem() {
 }
 
 function Connect() {
+  const checking = read(busy).includes('key')
   return (
     <Stack gap="lg">
       <Stack gap="sm" align="center">
@@ -271,54 +333,38 @@ function Connect() {
           label="API key"
           type="password"
           placeholder="Paste a scoped key"
-          disabled={read(connecting)}
+          disabled={checking}
           value={read(draft)}
           onChange={(v) => set(draft, v)}
           onSubmit={connect}
         />
         <Row gap="sm" align="center">
-          <Button disabled={read(connecting) || read(draft).trim() === ''} onPress={connect}>
-            {read(connecting) ? 'Checking the key' : 'Connect'}
+          <Button disabled={checking || read(draft).trim() === ''} onPress={connect}>
+            {checking ? 'Checking the key' : 'Connect'}
           </Button>
           <Link href={KEYS_URL}>Make a key in Thegram</Link>
         </Row>
-        <Text muted size="xs">
+        <Note>
           Orca keeps the key in its secret store. Only this plugin's worker reads it, and it goes only to
           vault.thegram.one.
-        </Text>
+        </Note>
       </Stack>
-      {read(notice) ? <Problem /> : null}
+      <Problem />
     </Stack>
   )
 }
 
-function Header() {
-  return (
-    <Row justify="between" align="center">
-      <Row gap="sm" align="center">
-        <Image src="assets/icon.png" alt="" size="xs" rounded />
-        <Heading>Thegram</Heading>
-      </Row>
-      <Row gap="xs" align="center">
-        <Badge tone="success">Connected</Badge>
-        <IconButton icon="refresh" label="Reload" onPress={refresh} />
-        <IconButton icon="close" label="Disconnect" onPress={disconnect} />
-      </Row>
-    </Row>
-  )
-}
-
 function Vaults() {
-  const nodes = read(roots)
-  if (nodes === null) return <Skeleton shape="text" lines={5} label="Loading vaults" />
-  if (nodes.length === 0 && read(notice)) {
+  const root = read(folders)[MOUNTS]
+  if (!root) {
+    if (read(busy).includes(MOUNTS)) return <Skeleton shape="text" lines={5} label="Loading vaults" />
     return (
       <Text muted size="sm">
         Vaults appear here once Thegram answers.
       </Text>
     )
   }
-  if (nodes.length === 0) {
+  if (root.entries.length === 0) {
     return (
       <EmptyState
         title="No vaults yet"
@@ -329,20 +375,16 @@ function Vaults() {
       </EmptyState>
     )
   }
-  const count = nodes.length
   return (
     <Stack gap="xs">
-      <Text muted size="xs">
-        {count === 1 ? '1 vault' : `${count} vaults`}
-      </Text>
+      <Note>{count(root.entries.length, 'vault')}</Note>
       <Tree
         label="Vaults"
-        items={toItems(nodes)}
-        expanded={read(openKeys)}
+        {...drawTree()}
         onToggle={({ key, expanded }) => toggle(key, expanded)}
         onAction={({ key }) => {
-          const node = find(nodes, key)
-          if (node?.kind === 'document') void openDocument(node.ref)
+          const all = Object.values(read(folders)).flatMap((folder) => folder.entries)
+          if (all.some((entry) => entry.ref === key && entry.kind === 'document')) void openDocument(key)
         }}
       />
     </Stack>
@@ -350,15 +392,16 @@ function Vaults() {
 }
 
 function WorkTab() {
-  const vaults = (read(roots) ?? []).filter((n) => n.kind === 'vault')
+  const vaults = mounts()
   const w = read(work)
+  const none = w ? 'Nothing is assigned to you in this vault.' : 'Work appears here once Thegram answers.'
   return (
     <Stack gap="sm">
       <Select
         label="Vault"
         value={read(scope)}
         placeholder="Pick a vault"
-        options={vaults.map((v) => ({ value: v.name, label: v.name }))}
+        options={vaults.map((v) => ({ value: v.ref, label: v.name }))}
         onChange={loadWork}
       />
       {w ? (
@@ -370,19 +413,22 @@ function WorkTab() {
       ) : null}
       <Table
         label="Work"
-        loading={read(workLoading)}
+        loading={read(busy).includes('work')}
         columns={[
           { key: 'title', label: 'Task', minWidth: 'md' },
           { key: 'status', label: 'Status', hideBelow: 'sm' }
         ]}
-        rows={(w?.items ?? []).map((i) => ({ key: i.ref, cells: { title: i.title, status: i.status } }))}
-        emptyText={vaults.length === 0 ? 'No vault to show work for.' : 'Nothing is assigned to you in this vault.'}
-        onRowAction={({ key }) => openDocument(docRefOf(key))}
+        rows={(w?.items ?? []).map((item, n) => ({
+          key: String(n),
+          cells: { title: cut(item.title, MAX_LABEL), status: item.status }
+        }))}
+        emptyText={vaults.length === 0 ? 'No vault to show work for.' : none}
+        onRowAction={({ key }) => openDocument(docRefOf(w!.items[Number(key)]!.ref))}
       />
       {w?.more ? (
-        <Text muted size="xs">
+        <Note>
           Showing the first {w.items.length} of {w.mine} that are yours. Open Thegram for the rest.
-        </Text>
+        </Note>
       ) : null}
     </Stack>
   )
@@ -399,9 +445,9 @@ function SearchTab() {
         placeholder="Search your vaults by words"
         value={read(query)}
         onChange={(v) => set(query, v)}
-        onSubmit={runSearch}
+        onSubmit={search}
       />
-      {read(searching) ? (
+      {read(busy).includes('search') ? (
         <Skeleton shape="text" lines={4} label="Searching" />
       ) : found === null ? (
         <EmptyState
@@ -413,15 +459,15 @@ function SearchTab() {
         <EmptyState title="No matches" description="Try other words, or fewer of them." icon="search" />
       ) : (
         <Stack gap="xs">
-          <Text muted size="xs">
-            Candidates matched by words, best first. Open one to read it.
-          </Text>
+          <Note>Candidates matched by words, best first. Open one to read it.</Note>
           <List label="Results">
             {found.map((h, i) => (
               <ListItem
-                key={`${i}:${h.ref}`}
-                title={h.title}
-                description={[h.type, h.vault].filter(Boolean).join(' in ') + (h.snippet ? `: ${h.snippet}` : '')}
+                key={String(i)}
+                title={cut(h.title, MAX_LABEL)}
+                description={[[h.type, h.vault].filter(Boolean).join(' in '), cut(h.snippet, MAX_SNIPPET)]
+                  .filter(Boolean)
+                  .join(': ')}
                 onPress={() => openDocument(docRefOf(h.ref))}
               />
             ))}
@@ -433,11 +479,13 @@ function SearchTab() {
 }
 
 function DocView({ current }: { current: Doc }) {
-  const url = current.open
+  const { open: url, heading, headings, sections } = current
+  const section = heading === undefined ? undefined : sections[heading]
+  const loading = read(busy).includes('doc')
   return (
     <Stack gap="md">
       <Row justify="between" align="center">
-        <Button variant="ghost" onPress={() => set(doc, null)}>
+        <Button variant="ghost" onPress={closeDocument}>
           Back
         </Button>
         {url ? (
@@ -448,38 +496,30 @@ function DocView({ current }: { current: Doc }) {
       </Row>
       <Stack gap="xs">
         <Heading level={2}>{current.title}</Heading>
-        <Text muted size="xs">
-          {current.headings.length === 1 ? '1 heading' : `${current.headings.length} headings`}
-        </Text>
+        <Note>{count(headings.length, 'heading')}</Note>
       </Stack>
-      {read(notice) ? <Problem /> : null}
+      <Problem />
       <Box border radius="md" padding="xs" maxHeight={176} scroll="y">
         <List label="Headings">
-          {current.headings.map((h, i) => (
+          {headings.map((h, i) => (
             <ListItem
               key={String(i)}
-              title={(headingLevel(h) > 2 ? '- ' : '') + headingTitle(h)}
-              current={h === current.heading}
-              onPress={() => showSection(h)}
+              title={(headingLevel(h) > 2 ? '- ' : '') + cut(headingTitle(h), MAX_LABEL)}
+              current={h === heading}
+              onPress={() => act('doc', (signal) => readSection(signal, h))}
             />
           ))}
         </List>
       </Box>
-      {current.heading ? <Heading level={3}>{headingTitle(current.heading)}</Heading> : null}
-      {current.loading ? (
+      {heading ? <Heading level={3}>{headingTitle(heading)}</Heading> : null}
+      {section?.text ? <Markdown content={section.text} /> : null}
+      {loading && (!section || section.more) ? (
         <Skeleton shape="text" lines={6} label="Loading the section" />
-      ) : current.text ? (
-        <Stack gap="xs">
-          <Markdown content={current.text} />
-          {current.truncated ? (
-            <Text muted size="xs">
-              This section is longer than the panel shows. Open it in Thegram to read the rest.
-            </Text>
-          ) : null}
-        </Stack>
-      ) : (
+      ) : section?.more ? (
+        <Note>This section is longer than the panel shows. Open it in Thegram to read the rest.</Note>
+      ) : section?.text === '' || !heading ? (
         <EmptyState title="Nothing under this heading" description="Pick another heading above." icon="file" />
-      )}
+      ) : null}
     </Stack>
   )
 }
@@ -487,14 +527,24 @@ function DocView({ current }: { current: Doc }) {
 function Home() {
   return (
     <Stack gap="md">
-      <Header />
-      {read(notice) ? <Problem /> : null}
+      <Row justify="between" align="center">
+        <Row gap="sm" align="center">
+          <Image src="assets/icon.png" alt="" size="xs" rounded />
+          <Heading>Thegram</Heading>
+        </Row>
+        <Row gap="xs" align="center">
+          <Badge tone="success">Connected</Badge>
+          <IconButton icon="refresh" label="Reload" onPress={reload} />
+          <IconButton icon="close" label="Disconnect" onPress={disconnect} />
+        </Row>
+      </Row>
+      <Problem />
       <Tabs
         label="Thegram"
         value={read(tab)}
         onChange={(v) => {
           set(tab, v)
-          if (v === 'work') void ensureWork()
+          if (v === 'work') ensureWork()
         }}
       >
         <Tab value="vaults" label="Vaults" icon="database">

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Faster. The first page of a long folder or section shows as soon as it arrives, while the rest is read. A section you come back to shows at once and is read again behind it. Connecting asks Thegram once instead of twice, and the Work tab opens and reloads in one round trip instead of two. The connection to Thegram is kept for a minute, so a press after a short pause no longer waits for a new one.
+- An answer that comes late never replaces what you asked for since: not another section, search or vault, and not a document you closed. Leaving a request behind cancels it.
+- Reload reads the folders you have open again. They showed "Loading" until you closed and opened them.
+- "Try again" repeats what failed, also for a section, a search or the key. A section that could not be read no longer shows the text of the one before it, and a list that could not be read no longer says it is empty.
+- Many large folders open at once no longer make the whole tree disappear; what does not fit is left out and said. Neither do a task listed twice, a very long title or a folder that changed while it was read.
+- The Work tab tells two vaults with the same name apart.
+- When Thegram refuses a document or folder, the panel shows its reason.
+- Disconnecting also drops answers still on their way.
+
 ## 5.19.3 — 2026-12-23
 
 - Search reads the shorter answer Thegram is about to give, which lists hits by document. It still reads the one it gives today. Update before Thegram changes over: an older version would show rows without a name.

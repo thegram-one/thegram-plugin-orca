@@ -1,10 +1,10 @@
 import { defineCheck } from 'orca/testing'
 
-const vault = (ref: string, name: string, access: 'write' | 'read') => ({ ref, name, kind: 'vault' as const, access })
+const vault = (ref: string, name: string, readOnly: boolean) => ({ ref, name, kind: 'vault' as const, readOnly })
 
 const vaults = {
-  entries: [vault('@mounts/v1', 'Product', 'write'), vault('@mounts/v2', 'Engineering', 'write'), vault('@mounts/v3', 'Public data', 'read')],
-  more: false
+  entries: [vault('@mounts/v1', 'Product', false), vault('@mounts/v2', 'Engineering', false), vault('@mounts/v3', 'Public data', true)],
+  more: ''
 }
 
 export default defineCheck({
@@ -19,7 +19,7 @@ export default defineCheck({
   'connected, no vault': {
     requests: {
       'key.status': () => ({ connected: true }),
-      'vault.children': () => ({ entries: [], more: false })
+      'vault.children': () => ({ entries: [], more: '' })
     }
   },
   'connected, Thegram did not answer': {
