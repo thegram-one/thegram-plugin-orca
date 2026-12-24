@@ -11,32 +11,32 @@
   "license": "Apache-2.0",
   "icon": "assets/icon.png",
   "cover": {
-    "path": "assets/cover.png",
+    "path": "assets/cover.webp",
     "alt": "Thegram's sidebar panel in Orca, showing a vault tree and an open document, beside the line Thegram, in Orca's sidebar"
   },
   "screenshots": [
     {
-      "path": "assets/shot-vaults.png",
+      "path": "assets/shot-vaults.webp",
       "alt": "The Vaults tab: three vaults, one of them shared and read only, with the Launch folder open on three documents",
       "caption": "Browse your vaults"
     },
     {
-      "path": "assets/shot-document.png",
+      "path": "assets/shot-document.webp",
       "alt": "A document open on its Risks section: a heading list above two risks and a table of launch channels",
       "caption": "Read a document by heading"
     },
     {
-      "path": "assets/shot-work.png",
+      "path": "assets/shot-work.webp",
       "alt": "The Work tab: counts of what is yours, what is blocked and what is in all, above a table of tasks",
       "caption": "See the work Thegram holds for you"
     },
     {
-      "path": "assets/shot-search.png",
+      "path": "assets/shot-search.webp",
       "alt": "The Search tab: results for pricing, a decision, a risk and a piece of evidence, each with a snippet",
       "caption": "Find it by its words"
     },
     {
-      "path": "assets/shot-connect.png",
+      "path": "assets/shot-connect.webp",
       "alt": "The connect screen: an API key field, a Connect button and a link to make a key in Thegram",
       "caption": "Connect with a scoped key"
     }
