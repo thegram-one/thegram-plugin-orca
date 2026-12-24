@@ -65,6 +65,6 @@ orca plugin dev load .     # load this folder into Orca (asks for approval)
 
 `src/worker.ts` is the only code that touches the network; `src/panel.tsx` has none and asks the worker with `plugin.request`. The request shapes are in `src/protocol.ts`.
 
-The listing cover and screenshots in `assets/` are made from `orca plugin shot` images of this panel over made-up data, which `scripts/listing/render.sh` lays out with headless Chrome. No real vault appears in them.
+The listing cover and screenshots in `assets/` are made from `orca plugin shot` images of this panel over made-up data, which `scripts/listing/render.sh` lays out with headless Chrome and packs with `cwebp`. No real vault appears in them.
 
 License: [Apache-2.0](LICENSE). [NOTICE](NOTICE) reserves the Thegram name and logo; the Thegram service is provided under its own [terms](https://vault.thegram.one/legal/terms).

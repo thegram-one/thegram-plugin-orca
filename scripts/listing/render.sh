@@ -3,12 +3,14 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 chrome="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 out="$here/../../assets"
+shot="$(mktemp -d)/shot.png"
 
 render() {
   q=$(node -e 'const [k,t,s,i,h,z]=process.argv.slice(1);console.log(new URLSearchParams({kicker:k,title:t,sub:s,imgs:i,h,z,note:"Sample data"}).toString())' "$2" "$3" "$4" "$5" "$6" "$7")
   "$chrome" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
     --window-size=1600,1000 --virtual-time-budget=3000 \
-    --screenshot="$out/$1.png" "file://$here/canvas.html?$q" >/dev/null 2>&1
+    --screenshot="$shot" "file://$here/canvas.html?$q" >/dev/null 2>&1
+  cwebp -quiet -lossless -z 9 "$shot" -o "$out/$1.webp"
 }
 
 render cover 'Thegram for Orca' "Thegram, in Orca's sidebar" \
